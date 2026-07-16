@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover" />
+  <title>AR Fruit — Separation Techniques (เกรด 6)</title>
+  <meta name="description" content="AR Fruit slicing + vocabulary: Separation techniques. Markerless WebXR (Chrome Android) demo." />
+
+  <style>
+    body,html { margin:0; padding:0; height:100%; background:#000; font-family: "Noto Sans", sans-serif; color:#fff; }
+    #overlay {
+      position:fixed; left:12px; top:12px; z-index:20; display:flex; gap:8px; align-items:center;
+    }
+    .chip { background: rgba(0,0,0,0.6); padding:8px 10px; border-radius:8px; color:#fff; }
+    button { background:#1976d2; color:#fff; border:0; padding:8px 10px; border-radius:6px; font-weight:600; }
+    #score { font-size:18px; color:#ffd54f; }
+    #uiRight {
+      position: fixed; right: 12px; top: 12px; width:320px; max-width:38%; z-index:21;
+    }
+    #info {
+      background: rgba(255,255,255,0.96); color:#111; padding:12px; border-radius:10px; display:none;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.4);
+    }
+    #learn {
+      position: fixed; left:12px; bottom:12px; right:12px; z-index:21; max-height:30vh; overflow:auto;
+      background: rgba(255,255,255,0.95); color:#111; padding:12px; border-radius:10px;
+    }
+    .thai { font-weight:700; color:#1b5e20; }
+    .eng { color:#0d47a1; font-size:13px; }
+    #combo { color:#ff8a65; font-weight:700; display:block; margin-left:8px; }
+    #startAR { background:#2e7d32; }
+    #placeHint { display:none; background:rgba(0,0,0,0.6); padding:8px 10px; border-radius:8px; }
+    #canvasContainer { width: 100%; height: 100%; position:fixed; left:0; top:0; }
+    #leaderboard { margin-top:8px; font-size:13px; color:#333; }
+    /* responsive */
+    @media (max-width:720px) {
+      #uiRight { width: 86%; right:7%; left:7%; top:auto; bottom:12px; max-height:40vh; overflow:auto; }
+      #learn { max-height:40vh; }
+    }
+  </style>
+</head>
+<body>
+  <div id="overlay" aria-hidden="false">
+    <div class="chip" id="score">คะแนน: 0</div>
+    <div class="chip" id="combo">คอมโบ: x1</div>
+    <div class="chip"><button id="startAR">เริ่ม AR</button></div>
+    <div class="chip"><button id="quizBtn">โหมดแบบทดสอบ</button></div>
+  </div>
+
+  <div id="uiRight">
+    <div id="info" role="dialog" aria-live="polite">
+      <h3 id="infoTitle">คำศัพท์</h3>
+      <div id="infoThai" class="thai"></div>
+      <div id="infoShort"></div>
+      <div style="margin-top:8px;">
+        <button id="playAudio">ฟังการออกเสียง</button>
+        <button id="closeInfo">ปิด</button>
+      </div>
+    </div>
+
+    <div id="learn">
+      <h3 style="margin-top:0;">วิธีแยกสาร (Separation Techniques)</h3>
+      <div id="techList"></div>
+      <div id="leaderboard"></div>
+    </div>
+  </div>
+
+  <div id="canvasContainer"></div>
+
+<script type="module">
+  // Module imports from CDN (three.js r150+)
+  import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.module.js';
+  import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.150.1/examples/jsm/loaders/GLTFLoader.js';
+  import { ARButton } from 'https://cdn.jsdelivr.net/npm/three@0.150.1/examples/jsm/webxr/ARButton.js';
+
+  // --------- Configuration & vocabulary ----------
+  const techniques = [
+    { english: "Sifting", thai: "การร่อน", short: "แยกของแข็งตามขนาดด้วยตะแกรง", example: "ร่อนแป้ง", modelWhole: "assets/models/avocado_whole.glb", modelHalves: "assets/models/avocado_halves.glb", audio: "assets/audio/avocado_th.mp3" },
+    { english: "Handpicking", thai: "การคัดด้วยมือ", short: "หยิบชิ้นที่ต้องการออกทีละชิ้น", example: "คัดเมล็ดที่เสีย", modelWhole: "assets/models/banana_whole.glb", modelHalves: "assets/models/banana_halves.glb" },
+    { english: "Magnetic attraction", thai: "การใช้แม่เหล็ก", short: "ใช้แม่เหล็กดึงโลหะแม่เหล็กออก", example: "หาเศษตะปู", modelWhole: "assets/models/avocado_whole.glb" },
+    { english: "Evaporation", thai: "การระเหย", short: "ให้ของเหลวระเหย เหลือของแข็ง", example: "เกลือที่ได้จากน้ำทะเล", modelWhole: "assets/models/avocado_whole.glb" },
+    { english: "Filtration", thai: "การกรอง", short: "กรองของแข็งไม่ละลายออกจากของเหลว", example: "กรองทรายออกจากน้ำ", modelWhole: "assets/models/banana_whole.glb" },
+    { english: "Precipitation", thai: "การตกตะกอน (เคมี)", short: "ทำให้สารรวมตัวเป็นของแข็งตกลงมา", example: "เติมสารให้เกิดตะกอน", modelWhole: "assets/models/avocado_whole.glb" },
+    { english: "Decantation", thai: "การเทแยก", short: "เทของเหลวใสออกจากของแข็งที่ตกตะกอน", example: "เทน้ำใสออกจากตะกอน", modelWhole: "assets/models/banana_whole.glb" },
+    { english: "Sedimentation", thai: "การตกตะกอน (ฟิสิกส์)", short: "ปล่อยให้ของแข็งหนักตกลงก้นภาชนะ", example: "ทิ้งให้น้ำดินนิ่ง", modelWhole: "assets/models/avocado_whole.glb" },
+    { english: "Sieving", thai: "การร่อน (Sieving)", short: "ใช้ตะแกรงหลายขนาดแยกตามขนาด", example: "ร่อนทราย", modelWhole: "assets/models/banana_whole.glb" }
+  ];
+
+  // DOM refs
+  const container = document.getElementById('canvasContainer');
+  const startBtn = document.getElementById('startAR');
+  const scoreEl = document.getElementById('score');
+  const comboEl = document.getElementById('combo');
+  const infoPanel = document.getElementById('info');
+  const infoThai = document.getElementById('infoThai');
+  const infoShort = document.getElementById('infoShort');
+  const playAudioBtn = document.getElementById('playAudio');
+  const closeInfoBtn = document.getElementById('closeInfo');
+  const techList = document.getElementById('techList');
+  const quizBtn = document.getElementById('quizBtn');
+  const leaderboardEl = document.getElementById('leaderboard');
+
+  // Populate learn panel
+  function buildTechList(){
+    techList.innerHTML = "";
+    techniques.forEach(t => {
+      const d = document.createElement('div');
+      d.style.paddingBottom = '8px';
+      d.innerHTML = `<div class="thai">${t.thai} — <span class="eng">${t.english}</span></div><div>${t.short}</div><small>ตัวอย่าง: ${t.example}</small>`;
+      techList.appendChild(d);
+    });
+  }
+  buildTechList();
+
+  // --------- three.js / WebXR setup ----------
+  let camera, scene, renderer;
+  let controller;
+  let reticle = null;
+  let hitTestSource = null, hitTestSourceRequested = false;
+  let anchor = null; // play-area anchor
+  const loader = new GLTFLoader();
+  const fruits = []; // active fruit objects
+
+  initThree();
+  function initThree(){
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(70, window.innerWidth/window.innerHeight, 0.01, 20);
+    renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true });
+    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.xr.enabled = true;
+    container.appendChild(renderer.domElement);
+
+    // Reticle (ring) used for placement
+    const ringGeom = new THREE.RingGeometry(0.06, 0.08, 32).rotateX(-Math.PI/2);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x00ff00, side: THREE.DoubleSide });
+    reticle = new THREE.Mesh(ringGeom, ringMat);
+    reticle.visible = false;
+    scene.add(reticle);
+
+    // Light
+    const hemi = new THREE.HemisphereLight(0xffffff, 0xbbbbff, 1);
+    scene.add(hemi);
+    const dir = new THREE.DirectionalLight(0xffffff, 0.6);
+    dir.position.set(0.5, 1, 0.5);
+    scene.add(dir);
+
+    // controller for input
+    controller = renderer.xr.getController(0);
+    controller.addEventListener('select', onSelect); // tap on screen
+    scene.add(controller);
+
+    // Animation loop
+    renderer.setAnimationLoop(render);
+    window.addEventListener('resize', onWindowResize);
+  }
+
+  function onWindowResize(){
+    camera.aspect = window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+
+  // -------- gameplay state ----------
+  let score = 0;
+  let combo = 1;
+  let lastSliceTime = 0;
+  const comboWindow = 1500; // ms
+  const spawnIntervalMs = 1200;
+  let spawnTimer = null;
+  let gameRunning = false;
+  let quizMode = false;
+  let studentName = localStorage.getItem('ar_student') || null;
+
+  if (!studentName) {
+    studentName = prompt('ชื่อผู้เรียน (เกรด 6)', 'นักเรียน');
+    if (studentName) localStorage.setItem('ar_student', studentName);
+  }
+  updateLeaderboardDisplay();
+
+  startBtn.addEventListener('click', async () => {
+    // request AR session
+    if (navigator.xr && navigator.xr.isSessionSupported) {
+      const supported = await navigator.xr.isSessionSupported('immersive-ar');
+      if (!supported) {
+        alert('อุปกรณ์/เบราว์เซอร์นี้ไม่รองรับ WebXR AR — กรุณาใช้ Chrome Android และหน้าเว็บผ่าน HTTPS');
+        return;
+      }
+    }
+    document.body.appendChild( ARButton.createButton( renderer, { requiredFeatures: ['hit-test'] } ) );
+    // After session starts, ARButton will create session and call our render loop; we need hit-test source when session active
+    // Start spawner once anchor placed
+    startBtn.disabled = true;
+    startBtn.textContent = 'AR: กำลังเปิด...';
+    // nothing else - user taps scene to place play area (onSelect handles)
+  });
+
+  // When user taps (select), two behaviours:
+  // - If we do not have anchor yet -> place anchor at reticle position
+  // - If anchor exists -> spawn a fruit at anchor+offset and/or attempt slicing (handled by swipe detection)
+  function onSelect(){
+    if (!reticle || !reticle.visible) return;
+    if (!anchor) {
+      anchor = new THREE.Object3D();
+      anchor.position.copy(reticle.position);
+      anchor.quaternion.copy(reticle.quaternion);
+      scene.add(anchor);
+      startSpawner();
+      startBtn.textContent = 'เริ่มเล่น';
+      startBtn.disabled = true;
+      showToast('พื้นที่เกมถูกตั้งแล้ว — แตะผลไม้เพื่อสไลซ์');
+    } else {
+      // spawn one immediate fruit where user tapped (random above anchor)
+      spawnFruit();
+    }
+  }
+
+  // ---------- spawn fruits ----------
+  function startSpawner(){
+    if (spawnTimer) return;
+    spawnTimer = setInterval(()=> {
+      if (!gameRunning) gameRunning = true;
+      // limit active fruits
+      if (fruits.length < 8) spawnFruit();
+    }, spawnIntervalMs);
+  }
+  function stopSpawner(){
+    if (spawnTimer) { clearInterval(spawnTimer); spawnTimer = null; }
+  }
+
+  function spawnFruit() {
+    if (!anchor) return;
+    // pick a technique at random
+    const idx = Math.floor(Math.random()*techniques.length);
+    const t = techniques[idx];
+    const fruitObj = new THREE.Object3D();
+    // random position above anchor in local space
+    const x = (Math.random()-0.5)*0.6;
+    const y = 0.4 + Math.random()*0.6;
+    const z = -0.2 - Math.random()*0.4;
+    fruitObj.position.set(x,y,z);
+    fruitObj.userData.techIndex = idx;
+    fruitObj.userData.fallSpeed = 0.0;
+    fruitObj.userData.rotationSpeed = (Math.random()-0.5)*0.02;
+
+    // load modelWhole if available; otherwise use fallback sphere
+    const wholeURL = t.modelWhole || '';
+    if (wholeURL) {
+      loader.load(wholeURL, gltf => {
+        const model = gltf.scene.clone();
+        // center & scale to reasonable size
+        const s = 0.24 + Math.random()*0.12;
+        model.scale.setScalar(s);
+        model.traverse(m => { if (m.isMesh) { m.castShadow=true; m.receiveShadow=true; }});
+        fruitObj.add(model);
+      }, undefined, err => {
+        // fallback
+        const m = fallbackSphereMesh();
+        fruitObj.add(m);
+      });
+    } else {
+      fruitObj.add(fallbackSphereMesh());
+    }
+    anchor.add(fruitObj);
+    fruits.push(fruitObj);
+  }
+
+  function fallbackSphereMesh(){
+    const geo = new THREE.SphereGeometry(0.12, 16, 12);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xff7043, metalness:0.1, roughness:0.6 });
+    return new THREE.Mesh(geo, mat);
+  }
+
+  // ---------- slicing detection ----------
+  // We implement pointer swipe detection on the canvas element that maps to three.js raycasts.
+  let pointerDown = false;
+  const recentPoints = []; // {x,y,time}
+  const maxTrail = 12;
+  const trailTimeWindow = 250; // ms - keep last 250ms points
+
+  renderer.domElement.addEventListener('pointerdown', e => {
+    pointerDown = true;
+    recentPoints.length = 0;
+    addPoint(e);
+  });
+  renderer.domElement.addEventListener('pointermove', e => {
+    if (!pointerDown) return;
+    addPoint(e);
+    // perform raycasts along last segments to detect intersects
+    checkSwipeIntersections();
+  });
+  window.addEventListener('pointerup', e => {
+    pointerDown = false;
+    recentPoints.length = 0;
+  });
+
+  function addPoint(e){
+    const rect = renderer.domElement.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    recentPoints.push({ x, y, t: performance.now() });
+    // trim points by time or count
+    while (recentPoints.length > maxTrail) recentPoints.shift();
+    const cutoff = performance.now() - trailTimeWindow;
+    while (recentPoints.length && recentPoints[0].t < cutoff) recentPoints.shift();
+  }
+
+  // For each segment in recentPoints check raycast and detect intersects with fruit meshes
+  const raycaster = new THREE.Raycaster();
+  function checkSwipeIntersections(){
+    if (recentPoints.length < 2) return;
+    // check each segment
+    for (let i=0;i<recentPoints.length-1;i++){
+      const a = recentPoints[i];
+      const b = recentPoints[i+1];
+      // sample a few t values between a and b for more reliable hit detection
+      for (let s=0; s<=3; s++){
+        const t = s/3;
+        const sx = a.x + (b.x - a.x)*t;
+        const sy = a.y + (b.y - a.y)*t;
+        raycaster.setFromCamera({ x: sx, y: sy }, camera);
+        const intersects = raycaster.intersectObjects( getFruitMeshes(), true );
+        if (intersects.length) {
+          // find fruit root parent (object with userData.techIndex)
+          const hit = intersects[0].object;
+          let root = hit;
+          while (root && root.userData && root.userData.techIndex === undefined) root = root.parent;
+          if (root && root.userData && root.userData.techIndex !== undefined) {
+            performSlice(root);
+            // after slicing, we can clear recentPoints to avoid multiple hits
+            recentPoints.length = 0;
+            return;
+          }
+        }
+      }
+    }
+  }
+
+  function getFruitMeshes(){
+    const meshes = [];
+    fruits.forEach(f => {
+      f.traverse(node => { if (node.isMesh) meshes.push(node); });
+    });
+    return meshes;
+  }
+
+  function performSlice(fruitObj){
+    if (!fruitObj || fruitObj.userData.sliced) return;
+    const idx = fruitObj.userData.techIndex;
+    const t = techniques[idx];
+    // mark sliced
+    fruitObj.userData.sliced = true;
+
+    // scoring with combo
+    const now = performance.now();
+    if (now - lastSliceTime < comboWindow) {
+      combo++;
+    } else {
+      combo = 1;
+    }
+    lastSliceTime = now;
+    const base = 10;
+    const gained = base * combo;
+    score += gained;
+    updateScoreUI();
+
+    // show combo briefly
+    comboEl.textContent = `คอมโบ: x${combo}`;
+    setTimeout(()=> { if (combo>1) comboEl.textContent = `คอมโบ: x${combo}`; }, 50);
+
+    // swap model to halves if available
+    const halvesURL = t.modelHalves || '';
+    if (halvesURL) {
+      // remove current children and load halves
+      while (fruitObj.children.length) fruitObj.remove(fruitObj.children[0]);
+      loader.load( halvesURL, gltf => {
+        const model = gltf.scene.clone();
+        model.scale.setScalar(0.24);
+        // add small animation outward for halves
+        fruitObj.add(model);
+        // animate halves separation (simple tween-like)
+        model.traverse(child => { if (child.isMesh) child.castShadow=true; });
+        // if model contains two halves named "half1" "half2" we can animate by name
+        // fallback: scale+fade
+        setTimeout(() => {
+          // optional: remove after 1.5s
+          setTimeout(()=> {
+            if (fruitObj.parent) { fruitObj.parent.remove(fruitObj); }
+            const idxF = fruits.indexOf(fruitObj); if (idxF >=0) fruits.splice(idxF,1);
+          }, 1200);
+        }, 100);
+      }, undefined, err => {
+        // fallback to simple "pop"
+        simplePopAndRemove(fruitObj);
+      });
+    } else {
+      // fallback: animate scale up and fade out
+      simplePopAndRemove(fruitObj);
+    }
+
+    // show info panel with Thai explanation
+    showInfoPanel(t);
+
+    // record slice to per-student log
+    recordSliceEvent({ student: studentName, word: t.thai, english: t.english, score: gained, timestamp: Date.now() });
+  }
+
+  function simplePopAndRemove(obj){
+    const start = performance.now();
+    const dur = 300;
+    const origScale = obj.scale.clone();
+    function animate(){
+      const now = performance.now();
+      const p = (now - start)/dur;
+      if (p < 1) {
+        const s = 1 + p*0.6;
+        obj.scale.set(origScale.x*s, origScale.y*s, origScale.z*s);
+        requestAnimationFrame(animate);
+      } else {
+        if (obj.parent) obj.parent.remove(obj);
+        const idx = fruits.indexOf(obj); if (idx>=0) fruits.splice(idx,1);
+      }
+    }
+    animate();
+  }
+
+  // ---------- info panel & TTS ----------
+  function showInfoPanel(t){
+    infoPanel.style.display = 'block';
+    infoThai.textContent = `${t.thai} — ${t.english}`;
+    infoShort.textContent = t.short + " (ตัวอย่าง: " + t.example + ")";
+    // play audio: prefer provided mp3 else use TTS
+    playPronunciation(t);
+  }
+  closeInfoBtn.addEventListener('click', ()=> infoPanel.style.display='none');
+
+  function playPronunciation(t){
+    // If audio file present, try to fetch & play
+    if (t.audio) {
+      const a = new Audio(t.audio);
+      a.play().catch(()=> speakText(t.thai));
+    } else {
+      speakText(t.thai);
+    }
+  }
+  playAudioBtn.addEventListener('click', ()=> {
+    const content = infoThai.textContent || '';
+    if (content) speakText(content);
+  });
+
+  function speakText(text){
+    if (!('speechSynthesis' in window)) return;
+    const utt = new SpeechSynthesisUtterance(text);
+    // pick Thai voice if present
+    const voices = speechSynthesis.getVoices();
+    const th = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('th'));
+    if (th) utt.voice = th;
+    utt.lang = th ? th.lang : 'th-TH';
+    utt.rate = 0.9;
+    speechSynthesis.cancel();
+    speechSynthesis.speak(utt);
+  }
+
+  // --------- leaderboard / per-student tracking ----------
+  function recordSliceEvent(entry){
+    const key = 'ar_slices';
+    const list = JSON.parse(localStorage.getItem(key) || '[]');
+    list.push(entry);
+    localStorage.setItem(key, JSON.stringify(list));
+    updateLeaderboardDisplay();
+  }
+
+  function updateLeaderboardDisplay(){
+    const key = 'ar_slices';
+    const list = JSON.parse(localStorage.getItem(key) || '[]');
+    // simple aggregate: per student total score
+    const agg = {};
+    list.forEach(it => {
+      agg[it.student] = (agg[it.student] || 0) + (it.score || 0);
+    });
+    // sorted
+    const arr = Object.keys(agg).map(k => ({ name:k, score: agg[k] })).sort((a,b)=>b.score-a.score);
+    if (!arr.length) { leaderboardEl.innerHTML = '<small>ยังไม่มีคะแนน — เริ่มเล่นเพื่อบันทึกคะแนน</small>'; return; }
+    let html = '<strong>กระดานคะแนน (Local)</strong><br/><ol>';
+    arr.slice(0,10).forEach(r => html += `<li>${escapeHtml(r.name)} — ${r.score} คะแนน</li>`);
+    html += '</ol>';
+    leaderboardEl.innerHTML = html;
+  }
+
+  function escapeHtml(s){ return s.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+  // --------- quiz mode ----------
+  quizBtn.addEventListener('click', ()=> {
+    if (!quizMode) startQuiz(); else endQuiz();
+  });
+
+  let quizState = null;
+  function startQuiz(){
+    quizMode = true;
+    quizBtn.textContent = 'ออกจากโหมดแบบทดสอบ';
+    // pause spawner
+    stopSpawner();
+    // build simple 5-question quiz
+    const questions = shuffleArray(techniques.slice()).slice(0,5);
+    quizState = { questions, index:0, score:0 };
+    showQuizQuestion();
+  }
+  function endQuiz(){
+    quizMode = false;
+    quizBtn.textContent = 'โหมดแบบทดสอบ';
+    // resume spawner if anchor exists
+    if (anchor) startSpawner();
+    // clear quiz UI if any
+    const qDiv = document.getElementById('quizDiv');
+    if (qDiv) qDiv.remove();
+  }
+  function showQuizQuestion(){
+    // overlay a quiz card in info panel area
+    let qDiv = document.getElementById('quizDiv');
+    if (!qDiv) {
+      qDiv = document.createElement('div');
+      qDiv.id = 'quizDiv';
+      qDiv.style.background = 'rgba(255,255,255,0.95)';
+      qDiv.style.color = '#111';
+      qDiv.style.padding = '12px';
+      qDiv.style.borderRadius = '10px';
+      qDiv.style.boxShadow = '0 6px 18px rgba(0,0,0,0.2)';
+      qDiv.style.marginTop = '8px';
+      document.getElementById('uiRight').appendChild(qDiv);
+    }
+    const q = quizState.questions[quizState.index];
+    // ask: show Thai and 4 choices of English (1 correct + 3 random)
+    const choices = [q.english];
+    while (choices.length < 4) {
+      const c = techniques[Math.floor(Math.random()*techniques.length)].english;
+      if (!choices.includes(c)) choices.push(c);
+    }
+    shuffleArray(choices);
+    qDiv.innerHTML = `<h3>แบบทดสอบ ${quizState.index+1}/${quizState.questions.length}</h3>
+                      <div class="thai">${q.thai}</div>
+                      <div style="margin-top:8px;" id="choices"></div>
+                      <div style="margin-top:8px;"><button id="skipQ">ข้าม</button></div>`;
+    const choicesEl = qDiv.querySelector('#choices');
+    choices.forEach(c => {
+      const b = document.createElement('button');
+      b.textContent = c;
+      b.style.display='block';
+      b.style.margin='6px 0';
+      b.onclick = () => {
+        const correct = c === q.english;
+        if (correct) { quizState.score += 1; showToast('ถูกต้อง!'); }
+        else showToast('ผิด — คำตอบที่ถูกคือ: ' + q.english);
+        quizState.index++;
+        if (quizState.index < quizState.questions.length) showQuizQuestion();
+        else finishQuiz();
+      };
+      choicesEl.appendChild(b);
+    });
+    qDiv.querySelector('#skipQ').onclick = () => {
+      quizState.index++;
+      if (quizState.index < quizState.questions.length) showQuizQuestion(); else finishQuiz();
+    };
+  }
+  function finishQuiz(){
+    const qDiv = document.getElementById('quizDiv');
+    if (!qDiv) return;
+    qDiv.innerHTML = `<h3>ผลการแบบทดสอบ</h3><div>ผู้เล่น: ${escapeHtml(studentName)}</div><div>คะแนน: ${quizState.score}/${quizState.questions.length}</div>
+                      <div style="margin-top:8px;"><button id="closeQ">ปิด</button></div>`;
+    document.getElementById('closeQ').onclick = () => {
+      qDiv.remove(); endQuiz();
+    };
+    // save quiz result to localStorage
+    const key = 'ar_quiz_results';
+    const results = JSON.parse(localStorage.getItem(key) || '[]');
+    results.push({ student: studentName, score: quizState.score, total: quizState.questions.length, timestamp: Date.now() });
+    localStorage.setItem(key, JSON.stringify(results));
+  }
+
+  // ---------- render loop ----------
+  function render(timestamp, frame){
+    // manage hit-test and reticle
+    if (frame) {
+      const session = renderer.xr.getSession();
+      if (hitTestSourceRequested === false) {
+        session.requestReferenceSpace('viewer').then((refSpace) => {
+          session.requestHitTestSource({ space: refSpace }).then((source) => {
+            hitTestSource = source;
+          });
+        });
+        session.addEventListener('end', () => {
+          hitTestSourceRequested = false;
+          hitTestSource = null;
+        });
+        hitTestSourceRequested = true;
+      }
+
+      if (hitTestSource) {
+        const xrRefSpace = renderer.xr.getReferenceSpace();
+        const hitTestResults = frame.getHitTestResults(hitTestSource);
+        if (hitTestResults.length > 0) {
+          const hit = hitTestResults[0];
+          const pose = hit.getPose(xrRefSpace);
+          reticle.visible = true;
+          reticle.position.set(pose.transform.position.x, pose.transform.position.y, pose.transform.position.z);
+          reticle.quaternion.set(pose.transform.orientation.x, pose.transform.orientation.y, pose.transform.orientation.z, pose.transform.orientation.w);
+        } else {
+          reticle.visible = false;
+        }
+      }
+    }
+
+    // simple physics for fruits (float + fall)
+    const dt = 16/1000; // approximate
+    for (let i=fruits.length-1;i>=0;i--){
+      const f = fruits[i];
+      if (f.userData.sliced) continue;
+      // rotate
+      f.rotation.y += f.userData.rotationSpeed;
+      // gravity simulation
+      f.userData.fallSpeed -= 0.002; // downward acceleration
+      f.position.y += f.userData.fallSpeed;
+      // if falls too low under anchor - remove
+      const globalPos = new THREE.Vector3(); f.getWorldPosition(globalPos);
+      if (globalPos.y < -1.5) {
+        if (f.parent) f.parent.remove(f);
+        fruits.splice(i,1);
+      }
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  // ---------- utilities ----------
+  function shuffleArray(a){ for (let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]] } return a; }
+
+  // small toast helper
+  function showToast(text, time=1600){
+    const el = document.createElement('div');
+    el.style.position='fixed'; el.style.bottom='12%'; el.style.left='50%'; el.style.transform='translateX(-50%)';
+    el.style.background='rgba(0,0,0,0.7)'; el.style.color='#fff'; el.style.padding='8px 12px'; el.style.borderRadius='8px';
+    el.style.zIndex = 9999; el.textContent = text;
+    document.body.appendChild(el);
+    setTimeout(()=> el.remove(), time);
+  }
+
+  // expose simple function for spawn (for debugging)
+  window.spawnFruit = spawnFruit;
+
+  // ---------- helper: perform an initial model download test (optional) ----------
+  // Preload sample glTFs if present to improve responsiveness
+  techniques.forEach(t => {
+    if (t.modelWhole) loader.load(t.modelWhole, ()=>{}, ()=>{}, ()=>{});
+    if (t.modelHalves) loader.load(t.modelHalves, ()=>{}, ()=>{}, ()=>{});
+  });
+
+</script>
+</body>
+</html>
